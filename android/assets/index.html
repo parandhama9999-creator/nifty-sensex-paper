@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="te"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f8;--card:#fff;--ink:#16202b;--soft:#5b6875;--line:#dde3e9;--main:#1b5fa8;--on:#fff;--good:#1b7a43;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#10151b;--card:#1a222b;--ink:#e9eef3;--soft:#9fadba;--line:#2c3743;--main:#6fb0f2;--on:#0b1420;--good:#6fcf97;--bad:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;padding:20px 16px 40px;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+h1{font-size:22px;margin:0}p{margin:4px 0}.soft{color:var(--soft);font-size:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-top:14px}
+h2{font-size:15px;margin:0 0 6px;color:var(--soft);font-weight:600}
+.big{font-size:22px;font-weight:700;line-height:1.35}.row{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
+.row b{font-variant-numeric:tabular-nums;text-align:right}.good{color:var(--good)}.bad{color:var(--bad)}
+button{width:100%;margin-top:16px;padding:14px;border:0;border-radius:14px;background:var(--main);color:var(--on);font:600 17px system-ui,sans-serif}button:disabled{opacity:.55}
+</style></head><body>
+<h1>Paper Trader: మొదటి పరీక్ష</h1>
+<p class="soft">ఫోన్‌లో NSE ధరలు వస్తాయో చూడటానికి మాత్రమే. ఇది orders పంపదు, trades రాయదు.</p>
+<button id="go">ధరలు పరీక్షించు</button>
+<div id="out" aria-live="polite"></div>
+<script>
+const $=i=>document.getElementById(i),N=(v,d=2)=>Number(v).toLocaleString('en-IN',{minimumFractionDigits:d,maximumFractionDigits:d});
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const row=(a,b,c='')=>`<div class="row"><span>${a}</span><b class="${c}">${b}</b></div>`;
+const NAME={'sell put':'Gap up: put SELL','sell call':'Gap down: call SELL','strangle':'Expiry: put + call SELL'};
+function show(t){
+  const r=JSON.parse(t),m=r.market,q=r.chain,s=r.steps||[];$('go').disabled=false;$('go').textContent='మళ్లీ పరీక్షించు';
+  const ok=s.length===3&&s.every(x=>x.ok)&&m&&!m.error&&q&&!q.error&&q.legs.length===2;let h='';
+  h+=`<section><h2>ఫలితం</h2><p class="big ${ok?'good':'bad'}">${ok?'✓ ఫోన్‌లో NSE ధరలు వస్తున్నాయి':'✗ కొన్ని ధరలు రాలేదు'}</p>`;
+  h+=s.map(x=>row(esc(x.name),(x.ok?`✓ ${x.kb} KB`:`✗ ${x.code||esc(x.why||'')}`)+` · ${(x.ms/1000).toFixed(1)} సె`,x.ok?'good':'bad')).join('');
+  for(const e of[r.error,m&&m.error,q&&q.error])if(e)h+=`<p class="bad">${esc(e)}</p>`;
+  h+='</section>';
+  if(m&&!m.error){
+    const why=m.dte>3?`Expiry‌కి ఇంకా ${m.dte} రోజులు (3 లోపు ఉండాలి)`:'Gap 0.2% లోపు';
+    h+=`<section><h2>${esc(m.date.split('-').reverse().join('-'))} ${esc(m.time)} నాటి signal</h2><p class="big">${m.signal?NAME[m.signal]:'Trade లేదు'}</p><p class="soft">${m.signal?'0.4% gap plan‌లో: '+(m.wide?'ఇదే trade':'trade లేదు'):why}</p>`;
+    h+=row('Gap',(m.gap>=0?'+':'')+(m.gap*100).toFixed(2)+'%')+row('నిన్నటి close',N(m.prev))+row('ఈరోజు open',N(m.open))+row('చివరి ధర',N(m.last))+row('Expiry',`${esc(m.expiry)} (${m.dte} రోజులు)`)+'</section>';
+  }
+  if(q&&!q.error){
+    h+=`<section><h2>1% OTM options, ${esc(q.time)}</h2>`+q.legs.map(l=>row(`${N(l.strike,0)} ${l.kind==='P'?'put':'call'}`,`Bid ₹${N(l.bid)} · Ask ₹${N(l.ask)}`)).join('')+`<p class="soft">మొత్తం ${q.count} option ధరలు వచ్చాయి. ఇవి పరీక్ష కోసం, trade సూచన కాదు.</p></section>`;
+  }
+  $('out').innerHTML=h;
+}
+function go(){$('go').disabled=true;$('go').textContent='NSE నుంచి తెస్తోంది…';App.check()}
+$('go').onclick=go;if(window.App)go();
+</script></body></html>

@@ -1,0 +1,53 @@
+name: APK
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write   # to attach the APK to a release
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - run: cargo test --locked
+      - name: Build and sign
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          VERSION: ${{ github.run_number }}
+        run: |
+          export KEYSTORE_FILE="$RUNNER_TEMP/paper.p12"
+          printf %s "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE"
+          bash build.sh
+          rm "$KEYSTORE_FILE"
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: build/paper-trader.apk, retention-days: 7 }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "test-${{ github.run_number }}" build/paper-trader.apk --prerelease --target "$GITHUB_SHA" --title "Test ${{ github.run_number }}" --notes "Paper trading only."
+  try:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: apk }
+      - name: Open the app on an Android 14 emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | tail -1); IMG="system-images;android-34;google_apis;x86_64"
+          yes | $SM/sdkmanager emulator "$IMG" > /dev/null
+          echo no | $SM/avdmanager create avd -n t -k "$IMG" -d pixel_6
+          $ANDROID_HOME/emulator/emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > emu.log 2>&1 &
+          adb wait-for-device; timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb install paper-trader.apk; adb logcat -c
+          adb shell am start -W -n in.papertrader.nse/.Main; sleep 45
+          adb exec-out screencap -p > screen.png; adb logcat -d > log.txt
+          adb shell pidof in.papertrader.nse
+          ! grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|chromium.*Uncaught" log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screen, path: "*.*", retention-days: 7 }
