@@ -1,8 +1,26 @@
-//! The NIFTY gap / expiry-strangle plan. Same arithmetic as paper_trader.py; examples/parity.rs checks it.
-pub const LOT: f64 = 65.0;
-pub const GAP: f64 = 0.002;
-pub const WIDE: f64 = 0.004; // side record only
+//! The gap / expiry-strangle plan for NIFTY and SENSEX. Same arithmetic as paper_trader.py; examples/parity.rs checks it.
+pub const GAP: f64 = 0.004;
 pub const MAX_DTE: i64 = 3;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Index { Nifty, Sensex }
+
+impl Index {
+    pub fn named(s: &str) -> Option<Index> {
+        match s { "NIFTY" => Some(Index::Nifty), "SENSEX" => Some(Index::Sensex), _ => None }
+    }
+    /// Units in one lot of the contract expiring on `expiry` (yyyy-mm-dd).
+    pub fn lot(self, expiry: &str) -> f64 {
+        match self { Index::Nifty => 65.0, Index::Sensex => if expiry >= "2027-01-01" { 25.0 } else { 20.0 } }
+    }
+    /// Exchange fee as a share of the premium.
+    fn fee(self, day: &str) -> f64 {
+        match self {
+            Index::Nifty => if day >= "2024-10-01" { 0.0003553 } else { 0.00053 },
+            Index::Sensex => if day >= "2027-01-01" { 0.000355 } else if day >= "2024-10-01" { 0.000325 } else { 0.000495 },
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Signal { SellPut, SellCall, Strangle }
@@ -17,15 +35,13 @@ impl Signal {
     }
 }
 
-pub fn signal(prev: f64, open: f64, dte: i64) -> Option<Signal> {
+/// `min_gap` is the smallest opening gap that is traded, normally GAP.
+pub fn signal(min_gap: f64, prev: f64, open: f64, dte: i64) -> Option<Signal> {
     let gap = open / prev - 1.0;
     if dte == 0 { return Some(Signal::Strangle); }
-    if gap.abs() < GAP || dte > MAX_DTE { return None; }
+    if gap.abs() < min_gap || dte > MAX_DTE { return None; }
     Some(if gap > 0.0 { Signal::SellPut } else { Signal::SellCall })
 }
-
-/// Would the 0.4% side record have taken this trade too?
-pub fn in_wide(s: Signal, gap: f64) -> bool { s == Signal::Strangle || gap.abs() >= WIDE }
 
 #[derive(Clone, Debug)]
 pub struct Quote { pub kind: char, pub strike: f64, pub bid: f64, pub ask: f64, pub last: f64 }
@@ -66,13 +82,13 @@ pub fn tick(legs: &mut [Leg], q: &[Quote], close: bool) -> bool {
 }
 
 /// Brokerage, STT, exchange fee, stamp duty and GST for one option leg. `day` is yyyy-mm-dd.
-pub fn cost(day: &str, sell: f64, buy: f64, lot: f64) -> f64 {
+pub fn cost(index: Index, day: &str, sell: f64, buy: f64, lot: f64) -> f64 {
     let (s, b) = (sell * lot, buy * lot);
     let stt = if day >= "2026-04-01" { 0.0015 } else if day >= "2024-10-01" { 0.001 } else if day >= "2023-04-01" { 0.000625 } else { 0.0005 };
-    let txn = if day >= "2024-10-01" { 0.0003553 } else { 0.00053 };
-    s * stt + b * 0.00003 + ((s + b) * (txn + 1e-6) + 40.0) * 1.18
+    s * stt + b * 0.00003 + ((s + b) * (index.fee(day) + 1e-6) + 40.0) * 1.18
 }
 
-pub fn net(day: &str, legs: &[Leg]) -> f64 {
-    legs.iter().map(|g| { let b = g.buy.unwrap_or(g.mark); (g.sell - b) * LOT - cost(day, g.sell, b, LOT) }).sum()
+pub fn net(index: Index, day: &str, expiry: &str, legs: &[Leg]) -> f64 {
+    let lot = index.lot(expiry);
+    legs.iter().map(|g| { let b = g.buy.unwrap_or(g.mark); (g.sell - b) * lot - cost(index, day, g.sell, b, lot) }).sum()
 }

@@ -18,9 +18,10 @@ import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Shows assets/index.html and fetches NSE's public prices for it. Never logs in anywhere, never sends an order. */
+/** Shows assets/index.html and fetches public prices (NSE, BSE, Yahoo Finance) for it. Never logs in anywhere, never sends an order. */
 public final class Main extends Activity {
-    private static final String API = "https://www.nseindia.com/api/";
+    private static final String NSE = "https://www.nseindia.com/api/";
+    private static final String BSE = "https://api.bseindia.com/BseIndiaAPI/api/";
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private WebView web;
 
@@ -46,39 +47,49 @@ public final class Main extends Activity {
 
     @JavascriptInterface public void check() {
         work.execute(() -> {
-            JSONObject out = new JSONObject();
-            JSONArray steps = new JSONArray();
-            try {
-                out.put("steps", steps);
-                String a = fetch("allIndices", "Nifty ధర", steps);
-                String b = fetch("option-chain-contract-info?symbol=NIFTY", "Expiry తేదీలు", steps);
-                if (a != null && b != null) {
-                    JSONObject m = new JSONObject(Core.scan(a, b));
-                    out.put("market", m);
-                    if (!m.has("error")) {
-                        String c = fetch("option-chain-v3?type=Indices&symbol=NIFTY&expiry=" + URLEncoder.encode(m.getString("expiry"), "UTF-8"), "Option ధరలు", steps);
-                        if (c != null) out.put("chain", new JSONObject(Core.quotes(c, m.getDouble("open"))));
-                    }
-                }
-            } catch (Throwable e) {
-                try { out.put("error", String.valueOf(e)); } catch (Exception ignored) { }
-            }
-            String js = "show(" + JSONObject.quote(out.toString()) + ")";
+            JSONArray all = new JSONArray().put(check("NIFTY", NSE + "allIndices", NSE + "option-chain-contract-info?symbol=NIFTY",
+                NSE + "option-chain-v3?type=Indices&symbol=NIFTY&expiry="));
+            all.put(check("SENSEX", "https://query1.finance.yahoo.com/v8/finance/chart/%5EBSESN?range=5d&interval=1d", BSE + "ddlExpiry_IV/w?ProductType=IO&scrip_cd=1",
+                BSE + "DerivOptionChain_IV/w?scrip_cd=1&strprice=0&Expiry="));
+            String js = "show(" + JSONObject.quote(all.toString()) + ")";
             runOnUiThread(() -> { if (!isDestroyed()) web.evaluateJavascript(js, null); });
         });
     }
 
-    private static String fetch(String path, String name, JSONArray steps) throws Exception {
+    /** One index: its price, its expiry dates, then the option prices of the nearest expiry (added to the end of `chain`). */
+    private static JSONObject check(String index, String prices, String expiries, String chain) {
+        JSONObject out = new JSONObject();
+        JSONArray steps = new JSONArray();
+        try {
+            out.put("index", index).put("steps", steps);
+            String a = fetch(prices, "Index ధర", steps);
+            String b = fetch(expiries, "Expiry తేదీలు", steps);
+            if (a != null && b != null) {
+                JSONObject m = new JSONObject(Core.scan(index, a, b));
+                out.put("market", m);
+                if (!m.has("error")) {
+                    String c = fetch(chain + URLEncoder.encode(m.getString("expiry"), "UTF-8"), "Option ధరలు", steps);
+                    if (c != null) out.put("chain", new JSONObject(Core.quotes(index, c, m.getDouble("open"))));
+                }
+            }
+        } catch (Throwable e) {
+            try { out.put("error", String.valueOf(e)); } catch (Exception ignored) { }
+        }
+        return out;
+    }
+
+    private static String fetch(String url, String name, JSONArray steps) throws Exception {
         JSONObject s = new JSONObject().put("name", name).put("ok", false);
         steps.put(s);
         long t = System.nanoTime();
-        HttpURLConnection c = (HttpURLConnection) new URL(API + path).openConnection();
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
             c.setConnectTimeout(20000);
             c.setReadTimeout(20000);
             c.setUseCaches(false);
             c.setRequestProperty("User-Agent", "Mozilla/5.0");
             c.setRequestProperty("Accept", "application/json");
+            if (url.startsWith(BSE)) c.setRequestProperty("Referer", "https://www.bseindia.com/");
             int code = c.getResponseCode();
             s.put("code", code);
             if (code != 200) return null;

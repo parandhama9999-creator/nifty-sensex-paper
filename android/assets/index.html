@@ -12,7 +12,7 @@ h2{font-size:15px;margin:0 0 6px;color:var(--soft);font-weight:600}
 button{width:100%;margin-top:16px;padding:14px;border:0;border-radius:14px;background:var(--main);color:var(--on);font:600 17px system-ui,sans-serif}button:disabled{opacity:.55}
 </style></head><body>
 <h1>Paper Trader: మొదటి పరీక్ష</h1>
-<p class="soft">ఫోన్‌లో NSE ధరలు వస్తాయో చూడటానికి మాత్రమే. ఇది orders పంపదు, trades రాయదు.</p>
+<p class="soft">ఫోన్‌లో Nifty, Sensex ధరలు వస్తాయో చూడటానికి మాత్రమే. ఇది orders పంపదు, trades రాయదు.</p>
 <button id="go">ధరలు పరీక్షించు</button>
 <div id="out" aria-live="polite"></div>
 <script>
@@ -20,23 +20,24 @@ const $=i=>document.getElementById(i),N=(v,d=2)=>Number(v).toLocaleString('en-IN
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const row=(a,b,c='')=>`<div class="row"><span>${a}</span><b class="${c}">${b}</b></div>`;
 const NAME={'sell put':'Gap up: put SELL','sell call':'Gap down: call SELL','strangle':'Expiry: put + call SELL'};
-function show(t){
-  const r=JSON.parse(t),m=r.market,q=r.chain,s=r.steps||[];$('go').disabled=false;$('go').textContent='మళ్లీ పరీక్షించు';
+function show(t){$('go').disabled=false;$('go').textContent='మళ్లీ పరీక్షించు';$('out').innerHTML=JSON.parse(t).map(one).join('')}
+function one(r){
+  const name=esc(r.index),m=r.market,q=r.chain,s=r.steps||[];
   const ok=s.length===3&&s.every(x=>x.ok)&&m&&!m.error&&q&&!q.error&&q.legs.length===2;let h='';
-  h+=`<section><h2>ఫలితం</h2><p class="big ${ok?'good':'bad'}">${ok?'✓ ఫోన్‌లో NSE ధరలు వస్తున్నాయి':'✗ కొన్ని ధరలు రాలేదు'}</p>`;
+  h+=`<section><h2>${name}: ఫలితం</h2><p class="big ${ok?'good':'bad'}">${ok?'✓ ఫోన్‌లో ధరలు వస్తున్నాయి':'✗ కొన్ని ధరలు రాలేదు'}</p>`;
   h+=s.map(x=>row(esc(x.name),(x.ok?`✓ ${x.kb} KB`:`✗ ${x.code||esc(x.why||'')}`)+` · ${(x.ms/1000).toFixed(1)} సె`,x.ok?'good':'bad')).join('');
   for(const e of[r.error,m&&m.error,q&&q.error])if(e)h+=`<p class="bad">${esc(e)}</p>`;
   h+='</section>';
   if(m&&!m.error){
-    const why=m.dte>3?`Expiry‌కి ఇంకా ${m.dte} రోజులు (3 లోపు ఉండాలి)`:'Gap 0.2% లోపు';
-    h+=`<section><h2>${esc(m.date.split('-').reverse().join('-'))} ${esc(m.time)} నాటి signal</h2><p class="big">${m.signal?NAME[m.signal]:'Trade లేదు'}</p><p class="soft">${m.signal?'0.4% gap plan‌లో: '+(m.wide?'ఇదే trade':'trade లేదు'):why}</p>`;
-    h+=row('Gap',(m.gap>=0?'+':'')+(m.gap*100).toFixed(2)+'%')+row('నిన్నటి close',N(m.prev))+row('ఈరోజు open',N(m.open))+row('చివరి ధర',N(m.last))+row('Expiry',`${esc(m.expiry)} (${m.dte} రోజులు)`)+'</section>';
+    const why=m.dte>3?`Expiry‌కి ఇంకా ${m.dte} రోజులు (3 లోపు ఉండాలి)`:'Gap 0.4% లోపు';
+    h+=`<section><h2>${name}: ${esc(m.date.split('-').reverse().join('-'))} ${esc(m.time)} నాటి signal</h2><p class="big">${m.signal?NAME[m.signal]:'Trade లేదు'}</p>${m.signal?'':`<p class="soft">${why}</p>`}`;
+    h+=row('Gap',(m.gap>=0?'+':'')+(m.gap*100).toFixed(2)+'%')+row('నిన్నటి close',N(m.prev))+row('ఈరోజు open',N(m.open))+row('చివరి ధర',N(m.last))+row('Expiry',`${esc(m.expiry)} (${m.dte} రోజులు)`)+row('Lot',m.lot)+'</section>';
   }
   if(q&&!q.error){
-    h+=`<section><h2>1% OTM options, ${esc(q.time)}</h2>`+q.legs.map(l=>row(`${N(l.strike,0)} ${l.kind==='P'?'put':'call'}`,`Bid ₹${N(l.bid)} · Ask ₹${N(l.ask)}`)).join('')+`<p class="soft">మొత్తం ${q.count} option ధరలు వచ్చాయి. ఇవి పరీక్ష కోసం, trade సూచన కాదు.</p></section>`;
+    h+=`<section><h2>${name}: 1% OTM options${q.time?', '+esc(q.time):''}</h2>`+q.legs.map(l=>row(`${N(l.strike,0)} ${l.kind==='P'?'put':'call'}`,`Bid ₹${N(l.bid)} · Ask ₹${N(l.ask)}`)).join('')+`<p class="soft">మొత్తం ${q.count} option ధరలు వచ్చాయి. ఇవి పరీక్ష కోసం, trade సూచన కాదు.</p></section>`;
   }
-  $('out').innerHTML=h;
+  return h;
 }
-function go(){$('go').disabled=true;$('go').textContent='NSE నుంచి తెస్తోంది…';App.check()}
+function go(){$('go').disabled=true;$('go').textContent='ధరలు తెస్తోంది…';App.check()}
 $('go').onclick=go;if(window.App)go();
 </script></body></html>
